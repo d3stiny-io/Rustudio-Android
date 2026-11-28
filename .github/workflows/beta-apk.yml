@@ -30,7 +30,7 @@ jobs:
           java-version: "17"
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-33"
+          packages: "platform-tools platforms;android-33 build-tools;34.0.0"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
@@ -58,6 +58,15 @@ jobs:
           x build -p rustudio-android --platform android --arch ${{ matrix.arch }} --format apk --release
           mkdir -p dist
           cp target/x/release/android/rustudio-android.apk dist/${{ matrix.arch }}.apk
+      - name: Inspect APK
+        run: |
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          A=dist/${{ matrix.arch }}.apk
+          enc() { sed ':a;N;$!ba;s/\n/%0A/g'; }
+          echo "::notice title=badging-${{ matrix.arch }}::$("$BT/aapt2" dump badging $A 2>&1 | grep -vE "^(densities|supports|locales|sdkVersion)" | head -40 | enc)"
+          echo "::notice title=manifest-${{ matrix.arch }}::$("$BT/aapt2" dump xmltree --file AndroidManifest.xml $A 2>&1 | grep -E "package|name=|label|android:label" | head -60 | enc)"
+          echo "::notice title=zip-${{ matrix.arch }}::$(unzip -l $A | grep -E "lib/|classes|assets/" | enc)"
+          echo "::notice title=align-${{ matrix.arch }}::$("$BT/zipalign" -c -P 16 4 $A 2>&1 | tail -3 | enc) / $("$BT/apksigner" verify -v $A 2>&1 | head -8 | enc)"
       - uses: actions/upload-artifact@v4
         with:
           name: apk-${{ matrix.arch }}
@@ -89,6 +98,10 @@ jobs:
           "$BT/apksigner" verify rustudio-beta-universal.apk
           "$BT/aapt2" dump badging rustudio-beta-universal.apk | grep -E "^package|application-label:|native-code"
           unzip -l rustudio-beta-universal.apk | grep -E "lib/"
+          enc() { sed ':a;N;$!ba;s/\n/%0A/g'; }
+          echo "::notice title=u-badging::$("$BT/aapt2" dump badging rustudio-beta-universal.apk 2>&1 | grep -vE "^(densities|supports|locales)" | head -40 | enc)"
+          echo "::notice title=u-manifest::$("$BT/aapt2" dump xmltree --file AndroidManifest.xml rustudio-beta-universal.apk 2>&1 | grep -E "package|name=|label" | head -60 | enc)"
+          echo "::notice title=u-zip::$(unzip -l rustudio-beta-universal.apk | grep -E "lib/|classes|AndroidManifest" | enc)"
       - uses: actions/upload-artifact@v4
         with:
           name: rustudio-beta-universal
