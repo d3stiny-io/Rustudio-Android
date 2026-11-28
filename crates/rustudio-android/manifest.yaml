@@ -8,7 +8,7 @@ icon: ../../assets/icons/rustudio-512.png
 
 android:
   manifest:
-    package: com.logosforgestudios.rustudio
+    package: beta.d3stiny.rustudio
     version_name: "v1.0.8r2"
     version_code: 16842763
     sdk:
@@ -69,7 +69,7 @@ android:
       - name: android.hardware.sensor.gyroscope
         required: false
     application:
-      label: rustudio
+      label: rustudio beta
       has_code: true
       theme: "@android:style/Theme.Black.NoTitleBar.Fullscreen"
       activities:

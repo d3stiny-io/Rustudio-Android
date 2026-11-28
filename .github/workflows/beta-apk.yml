@@ -1,0 +1,96 @@
+name: Beta APK
+
+on:
+  push:
+    branches: [beta-apk]
+  workflow_dispatch:
+
+concurrency:
+  group: beta-apk
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  XBUILD_REV: e67b501cbe0e9ca5436c223aa7ec0fe5e27544d1
+
+jobs:
+  apk:
+    name: APK ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-33"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm pkg-config libasound2-dev zstd
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: beta-${{ matrix.arch }}
+          workspaces: ". -> target/x/release/android/${{ matrix.arch }}/cargo"
+          cache-directories: |
+            ~/.cache/x
+      - id: xbuild-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/x
+          key: xbuild-${{ runner.os }}-${{ env.XBUILD_REV }}
+      - if: steps.xbuild-cache.outputs.cache-hit != 'true'
+        run: cargo install --git https://github.com/rust-mobile/xbuild --rev "$XBUILD_REV" xbuild
+      - run: x doctor
+      - env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+        run: |
+          set -euo pipefail
+          x build -p rustudio-android --platform android --arch ${{ matrix.arch }} --format apk --release
+          mkdir -p dist
+          cp target/x/release/android/rustudio-android.apk dist/${{ matrix.arch }}.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.arch }}
+          path: dist/${{ matrix.arch }}.apk
+          if-no-files-found: error
+
+  universal:
+    needs: apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "build-tools;34.0.0"
+      - uses: actions/download-artifact@v4
+        with:
+          path: in
+          merge-multiple: true
+      - run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/34.0.0)
+          mkdir -p x64 out
+          cp in/arm64.apk out/base.apk
+          (cd x64 && unzip -q ../in/x64.apk 'lib/x86_64/*')
+          (cd out && zip -q -d base.apk 'META-INF/*' || true)
+          (cd x64 && zip -q -r ../out/base.apk lib/x86_64)
+          "$BT/zipalign" -p -f 4 out/base.apk out/aligned.apk
+          keytool -genkeypair -keystore beta.jks -storepass rustudio -keypass rustudio -alias beta -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=rustudio beta"
+          "$BT/apksigner" sign --ks beta.jks --ks-pass pass:rustudio --key-pass pass:rustudio --out rustudio-beta-universal.apk out/aligned.apk
+          "$BT/apksigner" verify rustudio-beta-universal.apk
+          "$BT/aapt2" dump badging rustudio-beta-universal.apk | grep -E "^package|application-label:|native-code"
+          unzip -l rustudio-beta-universal.apk | grep -E "lib/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustudio-beta-universal
+          path: rustudio-beta-universal.apk
+          if-no-files-found: error
